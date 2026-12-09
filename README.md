@@ -14,16 +14,16 @@ Works with:
 ### Usage
 1. Create a [Strava API application](https://developers.strava.com/docs/getting-started/#account). **Note:** Strava API access requires a Strava premium subscription.
 2. To authenticate with Strava and Garmin, create environment variables or `.env` file with content from `.env.example` file in the `app` folder.
-3. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run `uv sync` to install the dependencies (Python 3.11+).
 ##### Manual
+3. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run `uv sync` to install the dependencies (Python 3.11+).
 4. Run `uv run python app/sync.py`
 ##### Docker
-Only Docker is needed, steps 3 and 4 above can be skipped.
-1. Start the service. It synchronizes activities every hour.
+Only Docker is needed.
+3. Start the service. It synchronizes activities every hour.
    ```bash
    docker compose up -d
    ```
-2. On the first run, open the Strava link from the logs and approve. The sync continues by itself.
+4. On the first run, open the Strava link from the logs and approve. The sync continues by itself.
    ```bash
    docker compose logs -f
    ```
