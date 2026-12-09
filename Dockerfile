@@ -10,9 +10,9 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy the rest of the application
 COPY app/utils/ ./utils/
-COPY app/sync.py app/authenticate.py ./
+COPY app/sync.py .
 
-# authenticate.py waits for the Strava redirect, reachable only when it listens on all interfaces
+# On first run sync.py waits for the Strava redirect, reachable only when it listens on all interfaces
 ENV STRAVA_CALLBACK_HOST=0.0.0.0
 
 # Run python script periodically every hour

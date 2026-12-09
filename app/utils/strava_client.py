@@ -22,8 +22,8 @@ def _code_from_url(url: str) -> str | None:
 
 
 def _wait_for_code() -> str:
-    # Two sources race for the code: Strava's browser redirect to the local server, and a pasted URL.
-    # Pasting covers a browser on another machine and a busy port.
+    # Two sources race for the code: Strava's browser redirect to the local server, and a URL pasted
+    # in a terminal. Pasting covers a browser on another machine and a busy port.
     codes: queue.Queue[str] = queue.Queue()
 
     # http.server builds a handler per request, so the class closes over the queue
@@ -56,10 +56,13 @@ def _wait_for_code() -> str:
         server = HTTPServer((host, CALLBACK_PORT), CallbackHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
     except OSError as e:
-        logging.warning(f"Strava - Could not listen on port {CALLBACK_PORT} ({e}), paste the url instead")
+        logging.warning(f"Strava - Could not listen on port {CALLBACK_PORT} ({e})")
 
-    # A daemon thread, so a prompt still waiting for input does not keep the process alive
-    threading.Thread(target=read_pasted_url, daemon=True).start()
+    if sys.stdin.isatty():
+        # A daemon thread, so a prompt still waiting for input does not keep the process alive
+        threading.Thread(target=read_pasted_url, daemon=True).start()
+    elif server is None:
+        raise RuntimeError(f"Strava - Not authorized, and nothing can receive the code: port {CALLBACK_PORT} is busy")
     code = codes.get()
     print()
     if server:
@@ -97,10 +100,6 @@ class StravaClient:
 
     def _establish_session(self) -> Client:
         logging.warning("Strava - Session could not be restored")
-        # Authorizing needs a person to open the link, which is impossible in the Docker loop
-        if not sys.stdin.isatty():
-            raise RuntimeError("Strava - Not authorized. Run `python app/authenticate.py` first.")
-
         client = Client()
 
         # Get authorization code
@@ -109,7 +108,7 @@ class StravaClient:
             redirect_uri = REDIRECT_URI,
             scope = ['read_all', 'activity:read_all']
         )
-        print(f"Strava - Click here to authorize to strava account: {authorize_url}")
+        logging.warning(f"Strava - Open this link to authorize your Strava account: {authorize_url}")
         code = _wait_for_code()
 
         # Exchange for token
