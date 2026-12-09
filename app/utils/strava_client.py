@@ -69,8 +69,8 @@ def _wait_for_code() -> str:
 
 
 class StravaClient:
-    def __init__(self, data_dir: Path, input_dir: Path):
-        self.input_dir: Path = input_dir
+    def __init__(self, data_dir: Path, activities_dir: Path):
+        self.activities_dir: Path = activities_dir
 
         strava_dir = data_dir / "strava"
         strava_dir.mkdir(parents=True, exist_ok=True)
@@ -181,7 +181,7 @@ class StravaClient:
 
         stream_data = {key: stream.data for key, stream in streams.items()}
 
-        file_path = self.input_dir / f"{activity.id}.fit"
+        file_path = self.activities_dir / f"{activity.id}.fit"
 
         logging.info(f"Strava - Downloading activity with id: {activity.id}")
         return file_path if FitConverter.create_from_streams(stream_data, activity, file_path) else None
