@@ -3,6 +3,9 @@ services:
     build: .
     container_name: strava2garmin
     restart: unless-stopped
+    ports:
+      # Receives Strava's redirect while you authorize on first run
+      - "127.0.0.1:5080:5080"
     env_file:
       - ./app/.env
     volumes:

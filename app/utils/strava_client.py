@@ -1,6 +1,10 @@
 import logging
 import json
+import os
+import queue
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from stravalib.client import Client
 from stravalib.model import SummaryActivity
@@ -9,14 +13,71 @@ from .config import require_env
 from .fit_converter import FitConverter
 from .strava_activity import StravaActivity
 
+CALLBACK_PORT = 5080
+REDIRECT_URI = f"http://127.0.0.1:{CALLBACK_PORT}/authorization"
+
+
+def _code_from_url(url: str) -> str | None:
+    return parse_qs(urlparse(url).query).get("code", [None])[0]
+
+
+def _wait_for_code() -> str:
+    # Two sources race for the code: Strava's browser redirect to the local server, and a URL pasted
+    # in a terminal. Pasting covers a browser on another machine and a busy port.
+    codes: queue.Queue[str] = queue.Queue()
+
+    # http.server builds a handler per request, so the class closes over the queue
+    class CallbackHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            code = _code_from_url(self.path)
+            if code:
+                codes.put(code)
+            self.send_response(200 if code else 400)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            message = "Strava authorized. You can close this tab." if code else "Strava authorization failed."
+            self.wfile.write(message.encode())
+
+        def log_message(self, *args):
+            pass
+
+    def read_pasted_url():
+        try:
+            while not (code := _code_from_url(input("Strava - Waiting for the redirect, or paste the redirected url here: "))):
+                print("Strava - Code not found in that url")
+        except EOFError:
+            return
+        codes.put(code)
+
+    server = None
+    # Inside Docker the server must listen on 0.0.0.0 to be reachable through the published port
+    host = os.getenv("STRAVA_CALLBACK_HOST", "127.0.0.1")
+    try:
+        server = HTTPServer((host, CALLBACK_PORT), CallbackHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    except OSError as e:
+        logging.warning(f"Strava - Could not listen on port {CALLBACK_PORT} ({e})")
+
+    if sys.stdin.isatty():
+        # A daemon thread, so a prompt still waiting for input does not keep the process alive
+        threading.Thread(target=read_pasted_url, daemon=True).start()
+    elif server is None:
+        raise RuntimeError(f"Strava - Not authorized, and nothing can receive the code: port {CALLBACK_PORT} is busy")
+    code = codes.get()
+    print()
+    if server:
+        server.shutdown()
+        server.server_close()
+    return code
+
+
 class StravaClient:
-    def __init__(self, data_dir: Path, input_dir: Path):
-        self.input_dir: Path = input_dir
+    def __init__(self, data_dir: Path, activities_dir: Path):
+        self.activities_dir: Path = activities_dir
 
-        self.strava_dir: Path = data_dir / Path("strava")
-        self.strava_dir.mkdir(parents=True, exist_ok=True)
-
-        self.token_path: Path = self.strava_dir / "strava_token.json"
+        strava_dir = data_dir / "strava"
+        strava_dir.mkdir(parents=True, exist_ok=True)
+        self.token_path: Path = strava_dir / "strava_token.json"
 
         self.client_id: int = int(require_env("STRAVA_CLIENT_ID"))
         self.client_secret: str = require_env("STRAVA_CLIENT_SECRET")
@@ -24,13 +85,11 @@ class StravaClient:
         self.client: Client = self._authenticate()
 
     def _save_token(self, token_response: dict) -> None:
-        data: dict = {
-            "access_token": token_response.get("access_token"),
-            "refresh_token": token_response.get("refresh_token"),
-        }
-
         with open(self.token_path, "w") as f:
-            json.dump(data, f)
+            json.dump({
+                "access_token": token_response.get("access_token"),
+                "refresh_token": token_response.get("refresh_token"),
+            }, f)
 
     def _load_token(self) -> dict:
         try:
@@ -39,33 +98,18 @@ class StravaClient:
         except FileNotFoundError:
             return {}
 
-    @staticmethod
-    def _parse_url(url: str) -> str:
-        parsed_url = urlparse(url)
-        params_dict = parse_qs(parsed_url.query)
-        return params_dict.get('code', [None])[0]
-
-
     def _establish_session(self) -> Client:
         logging.warning("Strava - Session could not be restored")
-        # Authorizing needs a person to open the link, which is impossible in the Docker loop
-        if not sys.stdin.isatty():
-            raise RuntimeError("Strava - Not authorized. Run `python app/authenticate.py` first.")
-
         client = Client()
 
         # Get authorization code
         authorize_url = client.authorization_url(
             client_id = self.client_id,
-            redirect_uri = 'http://127.0.0.1:5080/authorization',
+            redirect_uri = REDIRECT_URI,
             scope = ['read_all', 'activity:read_all']
         )
-        print(f"Strava - Click here to authorize to strava account: {authorize_url}")
-        callback_url = input("Strava - Then copy and paste the entire url here: ")
-
-        code = self._parse_url(callback_url)
-        if not code:
-            raise ValueError("Strava - Code not found in the callback url")
+        logging.warning(f"Strava - Open this link to authorize your Strava account: {authorize_url}")
+        code = _wait_for_code()
 
         # Exchange for token
         token_response = client.exchange_code_for_token(
@@ -134,16 +178,9 @@ class StravaClient:
             resolution=None,
         )
 
-        # Convert Stream objects to a serializable dictionary
-        serializable_data = {
-            key: stream.data for key, stream in streams.items()
-        }
+        stream_data = {key: stream.data for key, stream in streams.items()}
 
-        file_path = self.input_dir / f"{activity.id}.fit"
+        file_path = self.activities_dir / f"{activity.id}.fit"
 
         logging.info(f"Strava - Downloading activity with id: {activity.id}")
-        if FitConverter.create_from_streams(serializable_data, activity, file_path):
-            return file_path
-
-        else:
-            return None
+        return file_path if FitConverter.create_from_streams(stream_data, activity, file_path) else None
