@@ -18,8 +18,6 @@ Works with:
 3. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run `uv sync` to install the dependencies (Python 3.11+).
 4. Run `uv run python app/sync.py`
 ##### Docker
-Only Docker is needed.
-
 3. Start the service. It synchronizes activities every hour.
    ```bash
    docker compose up -d
