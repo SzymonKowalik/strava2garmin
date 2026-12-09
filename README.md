@@ -19,9 +19,9 @@ Works with:
 4. Run `uv run python app/sync.py`
 ##### Docker
 Only Docker is needed, steps 3 and 4 above can be skipped.
-1. Authorize Strava and log in to Garmin once:
+1. Authorize Strava and log in to Garmin once. Open the printed link and approve, the setup continues by itself.
    ```bash
-   docker compose run --rm -it strava2garmin python authenticate.py
+   docker compose run --rm -it -p 127.0.0.1:5080:5080 strava2garmin python authenticate.py
    ```
 2. Start the service. It synchronizes activities every hour.
    ```bash

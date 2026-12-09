@@ -1,6 +1,10 @@
 import logging
 import json
+import os
+import queue
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from stravalib.client import Client
 from stravalib.model import SummaryActivity
@@ -8,6 +12,9 @@ from urllib.parse import urlparse, parse_qs
 from .config import require_env
 from .fit_converter import FitConverter
 from .strava_activity import StravaActivity
+
+CALLBACK_PORT = 5080
+REDIRECT_URI = f"http://127.0.0.1:{CALLBACK_PORT}/authorization"
 
 class StravaClient:
     def __init__(self, data_dir: Path, input_dir: Path):
@@ -46,6 +53,52 @@ class StravaClient:
         return params_dict.get('code', [None])[0]
 
 
+    def _wait_for_code(self) -> str:
+        # Two sources race for the code: Strava's browser redirect to the local server, and a pasted URL.
+        # Pasting covers a browser on another machine and a busy port.
+        codes: queue.Queue[str] = queue.Queue()
+        parse_url = self._parse_url
+
+        class CallbackHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                code = parse_url(self.path)
+                if code:
+                    codes.put(code)
+                self.send_response(200 if code else 400)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                message = "Strava authorized. You can close this tab." if code else "Strava authorization failed."
+                self.wfile.write(message.encode())
+
+            def log_message(self, *args):
+                pass
+
+        def read_pasted_url():
+            try:
+                while not (code := parse_url(input("Strava - Waiting for the redirect, or paste the redirected url here: "))):
+                    print("Strava - Code not found in that url")
+            except EOFError:
+                return
+            codes.put(code)
+
+        server = None
+        # Inside Docker the server must listen on 0.0.0.0 to be reachable through the published port
+        host = os.getenv("STRAVA_CALLBACK_HOST", "127.0.0.1")
+        try:
+            server = HTTPServer((host, CALLBACK_PORT), CallbackHandler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        except OSError as e:
+            logging.warning(f"Strava - Could not listen on port {CALLBACK_PORT} ({e}), paste the url instead")
+
+        # A daemon thread, so a prompt still waiting for input does not keep the process alive
+        threading.Thread(target=read_pasted_url, daemon=True).start()
+        code = codes.get()
+        print()
+        if server:
+            server.shutdown()
+            server.server_close()
+        return code
+
     def _establish_session(self) -> Client:
         logging.warning("Strava - Session could not be restored")
         # Authorizing needs a person to open the link, which is impossible in the Docker loop
@@ -57,15 +110,11 @@ class StravaClient:
         # Get authorization code
         authorize_url = client.authorization_url(
             client_id = self.client_id,
-            redirect_uri = 'http://127.0.0.1:5080/authorization',
+            redirect_uri = REDIRECT_URI,
             scope = ['read_all', 'activity:read_all']
         )
         print(f"Strava - Click here to authorize to strava account: {authorize_url}")
-        callback_url = input("Strava - Then copy and paste the entire url here: ")
-
-        code = self._parse_url(callback_url)
-        if not code:
-            raise ValueError("Strava - Code not found in the callback url")
+        code = self._wait_for_code()
 
         # Exchange for token
         token_response = client.exchange_code_for_token(
