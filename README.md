@@ -19,6 +19,7 @@ Works with:
 4. Run `uv run python app/sync.py`
 ##### Docker
 Only Docker is needed.
+
 3. Start the service. It synchronizes activities every hour.
    ```bash
    docker compose up -d
