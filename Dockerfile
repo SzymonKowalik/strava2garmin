@@ -10,7 +10,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy the rest of the application
 COPY app/utils/ ./utils/
-COPY app/sync.py .
+COPY app/sync.py app/authenticate.py ./
 
 # Run python script periodically every hour
 CMD ["bash", "-c", "while true; do python -u sync.py; echo 'Sleeping for 1 hour...'; sleep 3600; done"]

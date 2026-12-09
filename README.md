@@ -17,16 +17,19 @@ Works with:
 3. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run `uv sync` to install the dependencies (Python 3.11+).
 ##### Manual
 4. Run `uv run python app/sync.py`
-##### Automated
-4. Run `uv run python app/authenticate.py` and follow instructions to allow access to Strava activities.
-5. Run `docker compose up` to start the service. It automatically synchronizes activities every hour.
+##### Docker
+Only Docker is needed, steps 3 and 4 above can be skipped.
+1. Authorize Strava and log in to Garmin once:
+   ```bash
+   docker compose run --rm -it strava2garmin python authenticate.py
+   ```
+2. Start the service. It synchronizes activities every hour.
+   ```bash
+   docker compose up -d
+   ```
 
-**Note:** On the first run you will need to follow instructions to allow access to Strava activities.<br><br>
 All matching activities will automatically be uploaded to Garmin Connect (Be aware, if you already had uploaded 
 activity manually, a duplicate may be created!)
 
 ### Configuration
 In `app/utils/config.py` you can change the default values for activity count and file paths.
-
-### Future Improvements
-- Improve Docker first time setup
